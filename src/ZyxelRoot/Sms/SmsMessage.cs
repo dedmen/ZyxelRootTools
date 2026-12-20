@@ -192,15 +192,16 @@ public sealed class SmsMessage
         {
             byte[] all = Convert.FromHexString(userDataHex);
 
-            // Skip a concat UDH when one is really present: [len][IEI][IEDL]…,
-            // total header = 1 + len bytes. Only trust it when the header looks
-            // like a standard concatenated-SMS header (IEI 0x00, IEDL 0x03), so
-            // outbox records that already stored UDH-free data are not mangled.
+            // Skip the user data header (the UDHL octet plus the header
+            // bytes). Both the 8-bit and the 16-bit concatenation headers
+            // start with the header length, so trust it when UDHI is set —
+            // sent (outbox) records have UDHI=false and no header at all.
             int skip = 0;
-            if (udhi && all.Length >= 4 &&
-                all[1] == 0x00 && all[2] == 0x03)
+            if (udhi && all.Length >= 2)
             {
-                skip = Math.Min(1 + all[0], all.Length);
+                int headerOctets = 1 + all[0];
+                if (headerOctets <= all.Length)
+                    skip = headerOctets;
             }
 
             byte[] payload = all[skip..];
@@ -209,7 +210,10 @@ public sealed class SmsMessage
 
             return charset switch
             {
-                0 => Gsm7Codec.Decode(payload),
+                // The GSM 7-bit text continues on the septet grid after the
+                // byte-aligned header, so the header length is passed along
+                // instead of the sliced payload.
+                0 => Gsm7Codec.Decode(all, skip),
                 1 => Encoding.GetEncoding("ISO-8859-1").GetString(payload),
                 2 => Encoding.BigEndianUnicode.GetString(payload),
                 _ => null

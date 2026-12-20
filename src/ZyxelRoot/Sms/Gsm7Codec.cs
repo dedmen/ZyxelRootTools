@@ -170,14 +170,33 @@ public static class Gsm7Codec
     /// national shift), so callers keep the raw hex instead of showing
     /// garbage.
     /// </summary>
-    public static string? Decode(ReadOnlySpan<byte> data)
+    public static string? Decode(ReadOnlySpan<byte> data) => Decode(data, headerOctets: 0);
+
+    /// <summary>
+    /// Unpacks GSM 7-bit data that is preceded by a user data header of
+    /// <paramref name="headerOctets"/> octets (the UDHL length octet included).
+    /// The header is byte-aligned while the text still starts on the next
+    /// septet boundary: the bits between the header and the first character
+    /// are fill bits, so the first <c>ceil(headerOctets * 8 / 7)</c> septets
+    /// of the packed stream belong to the header and are skipped.
+    /// </summary>
+    public static string? Decode(ReadOnlySpan<byte> data, int headerOctets)
     {
         if (data.IsEmpty)
             return null;
 
+        int skipSeptets = 0;
+        if (headerOctets > 0)
+        {
+            if (headerOctets >= data.Length)
+                return null; // header only, no text
+            skipSeptets = (headerOctets * 8 + 6) / 7;
+        }
+
         var sb = new System.Text.StringBuilder();
         int buffer = 0;
         int bits = 0;
+        int septetIndex = 0;
 
         foreach (byte b in data)
         {
@@ -189,6 +208,9 @@ public static class Gsm7Codec
                 int septet = buffer & 0x7F;
                 buffer >>= 7;
                 bits -= 7;
+
+                if (septetIndex++ < skipSeptets)
+                    continue;
 
                 if (septet == Escape)
                 {
